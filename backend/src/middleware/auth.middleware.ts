@@ -1,23 +1,40 @@
-import { NextFunction, Request, Response } from 'express';
-import { verifyToken } from '../utils/jwt';
+import { Request, Response, NextFunction } from 'express';
+import { verifyToken, JwtPayload } from '../utils/jwt';
+import { AppError } from '../utils/asyncHandler';
 
-declare module 'express-serve-static-core' {
-  interface Request {
-    user?: { id: string; role: string };
+// Extend Express's Request type so `req.user` is typed everywhere downstream
+declare global {
+  // eslint-disable-next-line @typescript-eslint/no-namespace
+  namespace Express {
+    interface Request {
+      user?: JwtPayload;
+    }
   }
 }
 
-export function authMiddleware(req: Request, res: Response, next: NextFunction) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ success: false, message: 'Authorization token missing' });
+/**
+ * Verifies the JWT sent as `Authorization: Bearer <token>`.
+ * On success, attaches the decoded payload to req.user.
+ * Mount this on any route/router that requires a logged-in user.
+ */
+export function authMiddleware(
+  req: Request,
+  res: Response,
+  next: NextFunction
+) {
+  const header = req.headers.authorization;
+
+  if (!header || !header.startsWith('Bearer ')) {
+    throw new AppError('Authentication token missing or malformed.', 401);
   }
 
+  const token = header.split(' ')[1];
+
   try {
-    const token = authHeader.replace('Bearer ', '');
-    req.user = verifyToken(token) as { id: string; role: string };
+    const payload = verifyToken(token);
+    req.user = payload;
     next();
-  } catch (error) {
-    return res.status(401).json({ success: false, message: 'Invalid token' });
+  } catch (err) {
+    throw new AppError('Invalid or expired authentication token.', 401);
   }
 }
